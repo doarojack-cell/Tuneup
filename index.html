@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang='en'>
+<head>
+<meta charset='UTF-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1'>
+<title>tuneup</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%;background:#050813;color:#eef3ff;font-family:'Helvetica Neue',Arial,sans-serif;overflow:hidden}
+#wrap{position:fixed;inset:0;animation:fade 3s ease both}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+.glow{position:absolute;left:50%;top:50%;width:80vmin;height:80vmin;transform:translate(-50%,-50%);background:radial-gradient(circle,rgba(60,120,255,.55),rgba(40,80,255,.15) 45%,transparent 70%);filter:blur(30px)}
+h1{position:absolute;font-weight:800;line-height:.9;letter-spacing:-.03em;pointer-events:none;white-space:nowrap}
+.w1{left:4vw;top:10vh;font-size:min(26vw,260px)}
+.w2{right:4vw;bottom:14vh;font-size:min(10.5vw,130px)}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+.logo{position:absolute;top:16px;left:18px;font-weight:700;letter-spacing:.1em;z-index:5}
+nav{position:absolute;top:18px;right:18px;display:flex;gap:18px;font-size:11px;letter-spacing:.25em;text-transform:uppercase;opacity:.7;z-index:5}
+.small{position:absolute;left:18px;bottom:84px;max-width:210px;font-size:10px;letter-spacing:.15em;text-transform:uppercase;opacity:.65;z-index:5;line-height:1.6}
+.credit{position:absolute;right:14px;bottom:8px;font-size:9px;opacity:.5;z-index:5}
+#load{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:5;letter-spacing:.2em;font-size:12px;opacity:.8;text-align:center;pointer-events:none}
+button{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);z-index:6;background:transparent;color:#eef3ff;border:1px solid rgba(90,150,255,.8);padding:12px 26px;border-radius:40px;letter-spacing:.2em;font-size:12px;text-transform:uppercase}
+button:active{background:rgba(60,120,255,.3)}
+</style>
+</head>
+<body>
+<div id='wrap'>
+<div class='glow' id='glow'></div>
+<h1 class='w1'>FEEL</h1>
+<h1 class='w2'>THE LOW END</h1>
+<div class='logo'>tuneup</div>
+<nav><span>Bass</span><span>Songs</span></nav>
+<div class='small'>Drag to spin. Tap the bass to play it.</div>
+<div class='credit'>3D model: Bass guitar, CC BY 4.0, via Sketchfab</div>
+<div id='load'>LOADING BASS...</div>
+<button id='play'>Play Jingle Bells</button>
+</div>
+<script src='https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js'></script>
+<script src='https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js'></script>
+<script>
+const wrap=document.getElementById('wrap'),glow=document.getElementById('glow'),load=document.getElementById('load');
+const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.outputEncoding=THREE.sRGBEncoding;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure=1.1;
+wrap.appendChild(renderer.domElement);
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(45,1,.1,100);
+scene.add(new THREE.HemisphereLight(0xcfe2ff,0x202030,.9));
+const dl=new THREE.DirectionalLight(0xffffff,1.2);dl.position.set(5,10,7);scene.add(dl);
+const pl=new THREE.PointLight(0x4aa3ff,1.6,40);pl.position.set(-6,3,4);scene.add(pl);
+const bass=new THREE.Group();scene.add(bass);
+const pivot=new THREE.Group();bass.add(pivot);
+let zspan=2,loaded=false;
+new THREE.GLTFLoader().load('bass_guitar.glb',gltf=>{
+ const holder=new THREE.Group();holder.add(gltf.scene);
+ let b=new THREE.Box3().setFromObject(holder),sz=b.getSize(new THREE.Vector3());
+ if(sz.y>=sz.x&&sz.y>=sz.z)holder.rotation.z=-Math.PI/2;
+ else if(sz.z>=sz.x&&sz.z>=sz.y)holder.rotation.y=Math.PI/2;
+ b=new THREE.Box3().setFromObject(holder);sz=b.getSize(new THREE.Vector3());
+ const c=b.getCenter(new THREE.Vector3()),k=10/sz.x;
+ holder.scale.setScalar(k);holder.position.set(-c.x*k,-c.y*k,-c.z*k);
+ zspan=sz.z*k;
+ pivot.add(holder);loaded=true;load.remove();
+},undefined,()=>{load.textContent='COULD NOT LOAD bass_guitar.glb. CHECK THE FILE NAME ON GITHUB.'});
+const midi0=[28,33,38,43];
+let actx;
+function audio(){if(!actx)actx=new(window.AudioContext||window.webkitAudioContext)();if(actx.state==='suspended')actx.resume();return actx}
+const hz=m=>440*Math.pow(2,(m-69)/12)*2;
+function pluck(f,t){
+ const a=audio();t=t||a.currentTime;
+ const o=a.createOscillator(),o2=a.createOscillator(),g=a.createGain();
+ o.type='triangle';o2.type='sine';o.frequency.value=f;o2.frequency.value=f*2;
+ g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.35,t+.01);g.gain.exponentialRampToValueAtTime(.001,t+1.6);
+ o.connect(g);o2.connect(g);g.connect(a.destination);
+ o.start(t);o2.start(t);o.stop(t+1.7);o2.stop(t+1.7);
+}
+let v=0;
+function shake(){v=1}
+const ray=new THREE.Raycaster(),ndc=new THREE.Vector2();
+let dragging=false,moved=0,lx=0,ly=0,dragY=0,dragX=0,tilt=-.5;
+const cv=renderer.domElement;
+cv.addEventListener('pointerdown',e=>{dragging=true;moved=0;lx=e.clientX;ly=e.clientY;cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{if(!dragging)return;const dx=e.clientX-lx,dy=e.clientY-ly;moved+=Math.abs(dx)+Math.abs(dy);lx=e.clientX;ly=e.clientY;dragY+=dx*.008;dragX=Math.max(-.6,Math.min(.6,dragX+dy*.006))});
+cv.addEventListener('pointerup',e=>{
+ dragging=false;
+ if(moved<8&&loaded){
+  const r=cv.getBoundingClientRect();
+  ndc.set(((e.clientX-r.left)/r.width)*2-1,-((e.clientY-r.top)/r.height)*2+1);
+  ray.setFromCamera(ndc,camera);
+  const h=ray.intersectObject(pivot,true)[0];
+  if(h){
+   const lp=bass.worldToLocal(h.point.clone());
+   const i=Math.max(0,Math.min(3,Math.floor((lp.z/zspan+.5)*4)));
+   pluck(hz(midi0[i]+7));shake();
+  }
+ }
+});
+function resize(){
+ const w=innerWidth,h=innerHeight,asp=w/h;
+ renderer.setSize(w,h);camera.aspect=asp;camera.updateProjectionMatrix();
+ tilt=asp<1?-1.1:-.45;
+ const L=10,ew=L*Math.abs(Math.cos(tilt))+1.5,eh=L*Math.abs(Math.sin(tilt))+1.5;
+ const vh=8.28,vw=vh*asp;
+ bass.scale.setScalar(Math.min(1.2,vw*.9/ew,vh*.8/eh));
+}
+resize();addEventListener('resize',resize);
+const start=performance.now();
+function frame(now){
+ const t=now-start;
+ const k=Math.min(1,t/3000),e=1-Math.pow(1-k,3);
+ camera.position.set(0,0,15-5*e);camera.lookAt(0,0,0);
+ bass.rotation.z=tilt;
+ bass.rotation.y=-.35+dragY+Math.sin(now*.0005)*.12;
+ bass.rotation.x=.4+dragX;
+ bass.position.y=Math.sin(now*.001)*.15;
+ pivot.rotation.z=Math.sin(now*.06)*v*.04;
+ pivot.rotation.x=Math.sin(now*.05)*v*.03;
+ glow.style.filter='blur(30px) brightness('+(1+v*1.5)+')';
+ v*=.95;
+ renderer.render(scene,camera);
+ requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+const E=64,G=67,C=60,D=62,F=65;
+const song=[[E,1],[E,1],[E,2],[E,1],[E,1],[E,2],[E,1],[G,1],[C,1.5],[D,.5],[E,4],[F,1],[F,1],[F,1.5],[F,.5],[F,1],[E,1],[E,1],[E,.5],[E,.5],[E,1],[D,1],[D,1],[E,1],[D,2],[G,2]];
+let playing=false;
+document.getElementById('play').addEventListener('click',()=>{
+ if(playing)return;playing=true;
+ const a=audio();let t=a.currentTime+.1;const beat=.38;
+ song.forEach(([n,b])=>{
+  const when=t;
+  pluck(hz(n-12),when);
+  setTimeout(shake,(when-a.currentTime)*1000);
+  t+=b*beat;
+ });
+ setTimeout(()=>{playing=false},(t-a.currentTime)*1000);
+});
+</script>
+</body>
+  </html>
